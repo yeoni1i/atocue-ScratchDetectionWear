@@ -1,5 +1,6 @@
 *.iml
 .gradle
+.gradle-*/
 sensor_data/
 /local.properties
 /.idea/vcs.xml

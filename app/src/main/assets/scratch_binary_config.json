@@ -156,6 +156,12 @@
     1.5709035400126712
   ],
   "threshold": 0.5,
+  "open_threshold": 0.7,
+  "close_threshold": 0.45,
+  "open_consecutive_windows": 2,
+  "close_consecutive_windows": 3,
+  "minimum_event_duration_ms": 2000,
+  "haptic_cooldown_ms": 300000,
   "sample_rate": 50,
   "window_size": 100,
   "step_size": 50
