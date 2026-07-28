@@ -37,7 +37,14 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
-import com.example.scratchdetecter.presentation.theme.ScratchDetecterTheme
+import com.example.scratchdetecter.network.ApiClient
+import com.example.scratchdetecter.network.ScratchEventRequest
+import com.example.scratchdetecter.network.ScratchIngestRequest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.util.UUID
 import org.json.JSONObject
 import org.tensorflow.lite.Interpreter
 import java.io.BufferedWriter
@@ -50,6 +57,91 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.sqrt
 
+fun uploadScratchEvent(
+    probability: Float,
+    startTimeMillis: Long,
+    endTimeMillis: Long
+) {
+    val durationSeconds =
+        (endTimeMillis - startTimeMillis) / 1000.0
+
+    val event =
+        ScratchEventRequest(
+            clientEventId =
+                UUID.randomUUID().toString(),
+
+            startTs =
+                Instant
+                    .ofEpochMilli(startTimeMillis)
+                    .toString(),
+
+            endTs =
+                Instant
+                    .ofEpochMilli(endTimeMillis)
+                    .toString(),
+
+            durationSec =
+                durationSeconds,
+
+            intensity =
+                when {
+                    probability >= 0.9f -> 3
+                    probability >= 0.75f -> 2
+                    else -> 1
+                },
+
+            confidence =
+                probability.toDouble(),
+
+            windowCount = 1,
+
+            wearPosition = "LEFT"
+        )
+
+    val request =
+        ScratchIngestRequest(
+            deviceId = 1L,
+            modelVersion = "scratch-v1.0.0",
+            calibrationVersion = 1,
+            schemaVersion = 1,
+            events = listOf(event),
+            wearSecondsInBatch = 2
+        )
+
+    CoroutineScope(Dispatchers.IO).launch {
+        try {
+            val response =
+                ApiClient.scratchApi
+                    .uploadScratchEvents(
+                        userId = 1L,
+                        idempotencyKey =
+                            UUID.randomUUID().toString(),
+                        backfill = false,
+                        request = request
+                    )
+
+            if (response.isSuccessful) {
+                Log.d(
+                    "SCRATCH_API",
+                    "업로드 성공: ${response.body()}"
+                )
+            } else {
+                Log.e(
+                    "SCRATCH_API",
+                    "업로드 실패: " +
+                            "${response.code()} " +
+                            response.errorBody()?.string()
+                )
+            }
+        } catch (exception: Exception) {
+            Log.e(
+                "SCRATCH_API",
+                "서버 연결 실패",
+                exception
+            )
+        }
+    }
+}
 private const val MODEL_FILE_NAME =
     "scratch_binary_model.tflite"
 
@@ -191,7 +283,7 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            ScratchDetecterTheme {
+            MaterialTheme {
                 SensorRecordingScreen(
                     interpreter = interpreter,
                     modelConfig = modelConfig,
@@ -503,6 +595,14 @@ fun SensorRecordingScreen(
                                 VIBRATION_COOLDOWN_MS
                             ) {
                                 vibrateWatch(context)
+
+                                uploadScratchEvent(
+                                    probability = probability,
+                                    startTimeMillis =
+                                        now - 2_000L,
+                                    endTimeMillis = now
+                                )
+
                                 lastVibrationTime = now
                             }
                         }

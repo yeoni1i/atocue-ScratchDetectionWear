@@ -49,9 +49,19 @@ dependencies {
     implementation(libs.ui.graphics)
     implementation(libs.ui.tooling.preview)
     implementation(libs.wear.tooling.preview)
+
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.ui.test.junit4)
+
     debugImplementation(libs.ui.test.manifest)
     debugImplementation(libs.ui.tooling)
+
     implementation("org.tensorflow:tensorflow-lite:2.17.0")
+
+    // Spring 서버 통신
+    implementation("com.squareup.retrofit2:retrofit:2.11.0")
+    implementation("com.squareup.retrofit2:converter-gson:2.11.0")
+
+    // 비동기 네트워크 요청
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 }
