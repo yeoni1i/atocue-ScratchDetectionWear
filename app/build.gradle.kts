@@ -54,4 +54,5 @@ dependencies {
     debugImplementation(libs.ui.test.manifest)
     debugImplementation(libs.ui.tooling)
     implementation("org.tensorflow:tensorflow-lite:2.17.0")
+    testImplementation("junit:junit:4.13.2")
 }
