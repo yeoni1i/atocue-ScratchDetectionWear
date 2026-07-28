@@ -38,6 +38,9 @@ import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import com.example.scratchdetecter.presentation.theme.ScratchDetecterTheme
+import com.example.scratchdetecter.detection.DetectionUpdate
+import com.example.scratchdetecter.detection.ScratchDetectionPolicy
+import com.example.scratchdetecter.detection.ScratchEventDetector
 import org.json.JSONObject
 import org.tensorflow.lite.Interpreter
 import java.io.BufferedWriter
@@ -59,8 +62,6 @@ private const val CONFIG_FILE_NAME =
 private const val SAMPLE_INTERVAL_MS = 20L
 private const val DEFAULT_WINDOW_SIZE = 100
 private const val DEFAULT_STEP_SIZE = 50
-private const val VIBRATION_COOLDOWN_MS = 2_000L
-
 data class SensorSample(
     val accX: Float,
     val accY: Float,
@@ -74,9 +75,15 @@ data class ModelConfig(
     val featureColumns: List<String>,
     val means: FloatArray,
     val scales: FloatArray,
-    val threshold: Float,
+    val openThreshold: Float,
+    val closeThreshold: Float,
+    val openConsecutiveWindows: Int,
+    val closeConsecutiveWindows: Int,
+    val minimumEventDurationMs: Long,
+    val hapticCooldownMs: Long,
     val windowSize: Int,
-    val stepSize: Int
+    val stepSize: Int,
+    val sampleRate: Int
 )
 
 
@@ -178,7 +185,7 @@ class MainActivity : ComponentActivity() {
 
             Log.d(
                 "TFLITE",
-                "Threshold: ${modelConfig?.threshold}"
+                "Open threshold: ${modelConfig?.openThreshold}"
             )
         } catch (exception: Exception) {
             modelStatus = "모델 또는 설정 로드 실패"
@@ -321,6 +328,19 @@ fun SensorRecordingScreen(
 
         var lastSampleTime = 0L
         var lastVibrationTime = 0L
+        val eventDetector = modelConfig?.let { config ->
+            ScratchEventDetector(
+                ScratchDetectionPolicy(
+                    openThreshold = config.openThreshold,
+                    closeThreshold = config.closeThreshold,
+                    openConsecutiveWindows = config.openConsecutiveWindows,
+                    closeConsecutiveWindows = config.closeConsecutiveWindows,
+                    minimumEventDurationMs = config.minimumEventDurationMs,
+                    windowDurationMs =
+                        (config.windowSize * 1_000L) / config.sampleRate
+                )
+            )
+        }
 
         val sensorListener =
             object : SensorEventListener {
@@ -476,35 +496,44 @@ fun SensorRecordingScreen(
                         scratchProbability = probability
                         predictionCount += 1
 
-                        val isScratch =
-                            probability >=
-                                    modelConfig.threshold
+                        val now = System.currentTimeMillis()
+                        val detectionUpdate =
+                            eventDetector?.update(probability, now)
 
-                        detectionText =
-                            if (isScratch) {
-                                "긁기 감지"
-                            } else {
-                                "일상 동작"
-                            }
+                        detectionText = when (detectionUpdate) {
+                            is DetectionUpdate.Idle -> "일상 동작"
+                            is DetectionUpdate.Candidate ->
+                                "긁기 확인 중 ${detectionUpdate.consecutiveWindows}/" +
+                                        modelConfig.openConsecutiveWindows
+                            is DetectionUpdate.Started -> "긁기 감지"
+                            is DetectionUpdate.Ongoing -> "긁기 진행 중"
+                            is DetectionUpdate.Completed -> "긁기 종료"
+                            null -> "감지 대기"
+                        }
 
                         Log.d(
                             "PREDICTION",
                             "probability=$probability, " +
-                                    "threshold=${modelConfig.threshold}, " +
+                                    "openThreshold=${modelConfig.openThreshold}, " +
+                                    "state=${detectionUpdate?.javaClass?.simpleName}, " +
                                     "result=$detectionText"
                         )
 
-                        if (isScratch) {
-                            val now =
-                                System.currentTimeMillis()
-
+                        if (detectionUpdate is DetectionUpdate.Started) {
                             if (
                                 now - lastVibrationTime >=
-                                VIBRATION_COOLDOWN_MS
+                                modelConfig.hapticCooldownMs
                             ) {
                                 vibrateWatch(context)
                                 lastVibrationTime = now
                             }
+                        }
+
+                        if (detectionUpdate is DetectionUpdate.Completed) {
+                            Log.i(
+                                "SCRATCH_EVENT",
+                                "completed=${detectionUpdate.event}"
+                            )
                         }
                     } catch (exception: Exception) {
                         detectionText = "예측 오류"
@@ -1100,13 +1129,33 @@ fun loadModelConfig(
                 .toFloat()
         }
 
-    val threshold =
+    val legacyThreshold =
         jsonObject
             .optDouble(
                 "threshold",
                 0.5
             )
             .toFloat()
+
+    val openThreshold = jsonObject
+        .optDouble("open_threshold", legacyThreshold.toDouble())
+        .toFloat()
+
+    val closeThreshold = jsonObject
+        .optDouble("close_threshold", openThreshold * 0.7)
+        .toFloat()
+
+    val openConsecutiveWindows =
+        jsonObject.optInt("open_consecutive_windows", 2)
+
+    val closeConsecutiveWindows =
+        jsonObject.optInt("close_consecutive_windows", 3)
+
+    val minimumEventDurationMs =
+        jsonObject.optLong("minimum_event_duration_ms", 2_000L)
+
+    val hapticCooldownMs =
+        jsonObject.optLong("haptic_cooldown_ms", 300_000L)
 
     val windowSize =
         jsonObject.optInt(
@@ -1119,6 +1168,9 @@ fun loadModelConfig(
             "step_size",
             DEFAULT_STEP_SIZE
         )
+
+    val sampleRate =
+        jsonObject.optInt("sample_rate", 50)
 
     require(
         featureColumns.size ==
@@ -1138,9 +1190,15 @@ fun loadModelConfig(
         featureColumns = featureColumns,
         means = means,
         scales = scales,
-        threshold = threshold,
+        openThreshold = openThreshold,
+        closeThreshold = closeThreshold,
+        openConsecutiveWindows = openConsecutiveWindows,
+        closeConsecutiveWindows = closeConsecutiveWindows,
+        minimumEventDurationMs = minimumEventDurationMs,
+        hapticCooldownMs = hapticCooldownMs,
         windowSize = windowSize,
-        stepSize = stepSize
+        stepSize = stepSize,
+        sampleRate = sampleRate
     )
 }
 
